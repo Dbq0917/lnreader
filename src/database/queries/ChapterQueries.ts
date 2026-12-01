@@ -325,6 +325,23 @@ export const deleteChapter = async (
   });
 };
 
+/**
+ * Clears the downloaded flag without touching files. Used by the download
+ * reconciliation when a chapter's `index.html` is missing even though the
+ * database still marks it downloaded (killed task + system cleanup).
+ */
+export const resetChapterDownloaded = async (
+  chapterId: number,
+): Promise<void> => {
+  await dbManager.write(async tx => {
+    await tx
+      .update(chapterSchema)
+      .set({ isDownloaded: false })
+      .where(eq(chapterSchema.id, chapterId))
+      .run();
+  });
+};
+
 export const deleteChapters = async (
   pluginId: string,
   novelId: number,

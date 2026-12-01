@@ -8,12 +8,24 @@ import type {
   TaskProgressUpdater,
 } from '@services/backgroundTasks/contracts';
 import { sleep } from '@utils/sleep';
-import { downloadChapters } from '../downloadChapter';
+import { downloadChapters, getChapterIndexPath } from '../downloadChapter';
 
 const mockParseChapter = jest.fn<Promise<string>, [string]>();
+const mockGetChapter = jest.fn<
+  Promise<{
+    id: number;
+    novelId: number;
+    path: string;
+    isDownloaded?: boolean;
+  }>,
+  [number]
+>(async (id: number) => ({ id, novelId: 1, path: String(id) }));
+const mockResetChapterDownloaded = jest.fn<Promise<void>, [number]>();
 
 jest.mock('@database/queries/ChapterQueries', () => ({
-  getChapter: async (id: number) => ({ id, novelId: 1, path: String(id) }),
+  getChapter: (chapterId: number) => mockGetChapter(chapterId),
+  resetChapterDownloaded: (chapterId: number) =>
+    mockResetChapterDownloaded(chapterId),
 }));
 
 jest.mock('@database/queries/NovelQueries', () => ({
@@ -226,6 +238,117 @@ describe('download rate-limit retry', () => {
 
     expect(mockParseChapter).toHaveBeenCalledTimes(1);
     expect(updateCheckpoint).not.toHaveBeenCalled();
+    expect(postWarning).not.toHaveBeenCalled();
+  });
+});
+
+describe('download reconciliation on resume', () => {
+  const files = new Map<string, string>();
+  const downloadedFlags = new Map<number, boolean>();
+  const updateCheckpoint = jest.fn<Promise<void>, [string]>();
+  const postWarning = jest.fn<Promise<void>, [string, string]>();
+
+  const indexPathFor = (chapterId: number) =>
+    getChapterIndexPath('source', 1, chapterId);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    files.clear();
+    downloadedFlags.clear();
+
+    jest
+      .mocked(NativeFile.exists)
+      .mockImplementation(async (filePath: string) => files.has(filePath));
+    jest
+      .mocked(NativeFile.writeFile)
+      .mockImplementation(async (filePath: string, content: string) => {
+        files.set(filePath, content);
+      });
+
+    mockGetChapter.mockImplementation(async (chapterId: number) => ({
+      id: chapterId,
+      novelId: 1,
+      path: String(chapterId),
+      isDownloaded: downloadedFlags.get(chapterId) ?? false,
+    }));
+    mockResetChapterDownloaded.mockImplementation(async (chapterId: number) => {
+      downloadedFlags.set(chapterId, false);
+    });
+
+    updateCheckpoint.mockReset().mockResolvedValue(undefined);
+    postWarning.mockReset().mockResolvedValue(undefined);
+    mockParseChapter.mockReset().mockResolvedValue('<p>Chapter text</p>');
+    jest.mocked(getChapterDownloadCooldownMs).mockReturnValue(0);
+  });
+
+  it('re-downloads checkpointed chapters whose index.html was wiped and continues the batch', async () => {
+    const fullBatch = {
+      novelName: 'Example Novel',
+      novelId: 1,
+      pluginId: 'source',
+      chapters: batch.chapters,
+    };
+
+    // The original task downloaded the first two chapters and persisted its
+    // checkpoint high-water mark before it was killed.
+    const firstRunCheckpoint = jest.fn<Promise<void>, [string]>();
+    await downloadChapters(
+      { ...fullBatch, chapters: batch.chapters.slice(0, 2) },
+      jest.fn(),
+      { updateCheckpoint: firstRunCheckpoint, postWarning: jest.fn() },
+    );
+
+    expect(mockParseChapter.mock.calls.map(call => call[0])).toEqual([
+      '1',
+      '2',
+    ]);
+    expect(files.has(indexPathFor(1))).toBe(true);
+    expect(files.has(indexPathFor(2))).toBe(true);
+
+    // The database still marks both chapters downloaded: the stale residual
+    // state left by the kill followed by the system cleaner deleting the
+    // chapter directory.
+    downloadedFlags.set(1, true);
+    downloadedFlags.set(2, true);
+    files.clear();
+
+    // Resume the four-chapter task from its persisted checkpoint.
+    await downloadChapters(fullBatch, jest.fn(), {
+      checkpoint: JSON.stringify({ nextIndex: 2, failures: [] }),
+      updateCheckpoint,
+      postWarning,
+    });
+
+    // Reconciliation repairs the stale flags of the wiped prefix chapters.
+    expect(mockResetChapterDownloaded.mock.calls).toEqual([[1], [2]]);
+
+    // The wiped chapters are re-fetched first in order, then the checkpoint
+    // continuation through the remaining chapters.
+    expect(mockParseChapter.mock.calls.map(call => call[0])).toEqual([
+      '1',
+      '2',
+      '1',
+      '2',
+      '3',
+      '4',
+    ]);
+
+    // Every chapter has its index.html restored on disk.
+    expect(
+      [1, 2, 3, 4].every(chapterId => files.has(indexPathFor(chapterId))),
+    ).toBe(true);
+
+    // The repair pass keeps the high-water cursor at 2; the forward run then
+    // advances it to the end. Failures stay empty and no warning is posted.
+    expect(updateCheckpoint.mock.calls.map(call => call[0])).toEqual([
+      JSON.stringify({ nextIndex: 2, failures: [] }),
+      JSON.stringify({ nextIndex: 2, failures: [] }),
+      JSON.stringify({ nextIndex: 3, failures: [] }),
+      JSON.stringify({ nextIndex: 4, failures: [] }),
+    ]);
+    expect(updateCheckpoint).toHaveBeenLastCalledWith(
+      JSON.stringify({ nextIndex: 4, failures: [] }),
+    );
     expect(postWarning).not.toHaveBeenCalled();
   });
 });
