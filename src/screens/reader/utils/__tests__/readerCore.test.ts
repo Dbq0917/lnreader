@@ -457,4 +457,32 @@ describe('reader.setChapter', () => {
     ).toHaveLength(25);
     page.close();
   });
+
+  it('lets the last of five back-to-back chapter swaps win', async () => {
+    const page = await loadReader();
+    const changes: unknown[] = [];
+    page.window.document.addEventListener('ln:chapter-change', e =>
+      changes.push((e as CustomEvent).detail.chapter.id),
+    );
+
+    for (let id = 2; id <= 6; id++) {
+      page.window.reader.setChapter({
+        chapter: makeChapter(id, id * 10),
+        novel: { id: 1, name: 'Novel' },
+        html: `<p>Chapter ${id}</p>`,
+        strings: { ...strings, finished: `Finished: Chapter ${id}` },
+      });
+    }
+    await settle(page.window, 120);
+
+    expect(changes).toEqual([2, 3, 4, 5, 6]);
+    expect(page.window.reader.chapter.id).toBe(6);
+    expect(page.chapterElement().innerHTML).toBe('<p>Chapter 6</p>');
+    expect(page.transition().innerText).toBe('Chapter 6');
+    expect(page.scrollCalls.at(-1)).toBe(restoredTop(60));
+    expect(page.posted.filter(event => event.type === 'chapter-shown')).toEqual(
+      [{ type: 'chapter-shown', chapterId: 6 }],
+    );
+    page.close();
+  });
 });
