@@ -42,6 +42,21 @@ describe('planChapterListSync', () => {
     ]);
   });
 
+  it('folds a total change into the batch append instead of resetting', () => {
+    const prev = rows(1, 1000);
+    const next = [...prev, ...rows(1001, 2000)];
+    expect(
+      planChapterListSync(snapshot(prev, 2500), snapshot(next, 2502)),
+    ).toEqual([
+      {
+        type: 'replaceRows',
+        start: 1000,
+        rows: next.slice(1000),
+        deltaCount: 2,
+      },
+    ]);
+  });
+
   it('does nothing when the same rows are synced again', () => {
     const list = rows(1, 10);
     expect(planChapterListSync(snapshot(list), snapshot([...list]))).toEqual(
@@ -69,14 +84,86 @@ describe('planChapterListSync', () => {
     ]);
   });
 
-  it.each([
-    ['the list key changes', snapshot(rows(1, 3), 2500, 'novel-2')],
-    ['the total changes', snapshot(rows(1, 3), 2600)],
-    ['rows move', snapshot([row(2), row(1), row(3)])],
-  ])('replaces the list when %s', (_, next) => {
+  it('inserts a pinned chapter at the top with one replaceRows, no reset', () => {
+    const prev = rows(1, 5);
+    const pinned = row(0, 'Pinned chapter');
+    const next = [pinned, ...prev];
+    expect(planChapterListSync(snapshot(prev), snapshot(next, 2501))).toEqual([
+      {
+        type: 'replaceRows',
+        start: 0,
+        rows: [pinned],
+        deltaCount: 1,
+      },
+    ]);
+  });
+
+  it('deletes a chapter in the middle with one replaceRows, no reset', () => {
+    const prev = rows(1, 5);
+    const next = [prev[0], prev[1], prev[3], prev[4]];
+    expect(planChapterListSync(snapshot(prev), snapshot(next, 2499))).toEqual([
+      { type: 'replaceRows', start: 2, rows: [], deltaCount: -1 },
+    ]);
+  });
+
+  it('reorders same-length rows by overwriting the changed segment', () => {
+    const prev = rows(1, 3);
+    const next = [prev[1], prev[0], prev[2]];
+    expect(planChapterListSync(snapshot(prev), snapshot(next))).toEqual([
+      {
+        type: 'replaceRows',
+        start: 0,
+        rows: [prev[1], prev[0]],
+        deltaCount: 0,
+      },
+    ]);
+  });
+
+  it('keeps read and download state on the rows shifted by an insert', () => {
+    const read = { ...row(3), unread: false, downloaded: true };
+    const prev = [row(1), row(2), read, row(4)];
+    const next = [row(0), prev[0], prev[1], read, prev[3]];
+    expect(planChapterListSync(snapshot(prev), snapshot(next, 2501))).toEqual([
+      {
+        type: 'replaceRows',
+        start: 0,
+        rows: [row(0)],
+        deltaCount: 1,
+      },
+    ]);
+  });
+
+  it('shifts a reloaded first batch after a top insert without resetting', () => {
+    // A refresh re-fetches just the first batch, so the loaded prefix stays the
+    // same length while every row moved by one. Native owns the shifted tail.
+    const prev = rows(1, 5);
+    const next = [row(0), ...rows(1, 4)];
+    expect(
+      planChapterListSync(snapshot(prev, 2500), snapshot(next, 2501)),
+    ).toEqual([
+      { type: 'replaceRows', start: 0, rows: [row(0)], deltaCount: 1 },
+    ]);
+  });
+
+  it('shifts a reloaded first batch after a middle delete without resetting', () => {
+    const prev = rows(1, 5);
+    const next = [...rows(1, 2), ...rows(4, 5)];
+    expect(
+      planChapterListSync(snapshot(prev, 2500), snapshot(next, 2499)),
+    ).toEqual([{ type: 'replaceRows', start: 2, rows: [], deltaCount: -1 }]);
+  });
+
+  it('replaces the list when the key changes', () => {
+    const next = snapshot(rows(1, 3), 2500, 'novel-2');
     const ops = planChapterListSync(snapshot(rows(1, 3)), next);
     expect(ops[0]).toEqual({ type: 'reset', total: next.total });
     expect(ops[1]).toEqual({ type: 'setRows', start: 0, rows: next.rows });
+  });
+
+  it('keeps the same rows when only the total changes', () => {
+    expect(
+      planChapterListSync(snapshot(rows(1, 3)), snapshot(rows(1, 3), 2600)),
+    ).toEqual([]);
   });
 
   it('keeps native rows when the same list is reloaded with fewer batches', () => {

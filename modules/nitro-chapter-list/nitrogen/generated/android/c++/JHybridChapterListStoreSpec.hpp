@@ -56,6 +56,7 @@ namespace margelo::nitro::nitrochapterlist {
     // Methods
     void reset(double totalCount) override;
     void setRows(double start, const std::vector<ChapterRow>& rows) override;
+    void replaceRows(double start, const std::vector<ChapterRow>& rows, double deltaCount) override;
     void updateRows(const std::vector<ChapterRow>& rows) override;
     void setSelected(const std::vector<double>& ids) override;
     void setDownloading(const std::vector<double>& ids) override;

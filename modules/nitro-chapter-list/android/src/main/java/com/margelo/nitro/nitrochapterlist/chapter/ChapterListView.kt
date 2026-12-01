@@ -276,6 +276,11 @@ class ChapterListView(reactContext: ThemedReactContext) :
     postHighlightUpdate()
   }
 
+  override fun onRangeRemoved(start: Int, count: Int) {
+    onContentChanged()
+    postHighlightUpdate()
+  }
+
   // --- Highlighted row visibility (drawer) ---
 
   override fun onVisibleRangeChanged() = updateHighlightVisibility()

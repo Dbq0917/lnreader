@@ -12,6 +12,7 @@ jest.mock('@modules/nitro-chapter-list', () => {
       id: `mock-chapter-list-store-${nextStoreId}`,
       reset: jest.fn(),
       setRows: jest.fn(),
+      replaceRows: jest.fn(),
       updateRows: jest.fn(),
       setSelected: jest.fn(),
       setDownloading: jest.fn(),

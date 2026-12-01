@@ -15,6 +15,7 @@ class ChapterListModel {
     fun onReset()
     fun onRangeChanged(start: Int, count: Int, payload: Any?)
     fun onRangeInserted(start: Int, count: Int)
+    fun onRangeRemoved(start: Int, count: Int)
   }
 
   /** Partial-bind payloads, so only the affected parts of a row rebind. */
@@ -108,6 +109,63 @@ class ChapterListModel {
     }
     if (count > oldCount) {
       listeners.forEach { it.onRangeInserted(oldCount, count - oldCount) }
+    }
+  }
+
+  /**
+   * One structural edit: overwrite positions `start..start+newRows.size-1`
+   * with [newRows] (an empty array is a pure removal), then grow or shrink the
+   * list by [deltaCount] right after them. JS aligns the old and new sequences
+   * on their common prefix/suffix, so the rows before `start` and after the
+   * edited segment keep their id; the notifications are emitted as remove ->
+   * change -> insert so RecyclerView's stable ids map the visible rows to their
+   * new positions and the scroll anchor survives (a pinned chapter inserted at
+   * the top, a chapter deleted in the middle).
+   */
+  fun replaceRows(start: Int, newRows: Array<ChapterRow>, deltaCount: Int) {
+    if (start < 0 || start > count) return
+    val newEnd = start + newRows.size
+    // The segment this call replaces in the old layout.
+    val oldSegmentEnd = (newEnd - deltaCount).coerceIn(start, count)
+    val finalCount = count + deltaCount
+    if (finalCount < newEnd) return
+
+    // Drop the id -> position entries of every row the new segment replaces,
+    // including the deleted tail of the old segment. Rows outside the segment
+    // keep their id and get re-pointed once the backing array is rebuilt.
+    for (position in start until oldSegmentEnd) {
+      rows[position]?.let { positions.remove(it.id.toInt()) }
+    }
+
+    // Notifications (remove -> change -> insert) let RecyclerView's stable ids
+    // keep the visible rows' anchors while the backing array is rebuilt.
+    val removed = oldSegmentEnd - newEnd
+    if (removed > 0) {
+      listeners.forEach { it.onRangeRemoved(newEnd, removed) }
+    }
+
+    val updated = arrayOfNulls<ChapterRow?>(finalCount)
+    System.arraycopy(rows, 0, updated, 0, start)
+    for (i in newRows.indices) {
+      val position = start + i
+      updated[position] = newRows[i]
+      positions[newRows[i].id.toInt()] = position
+    }
+    val tailLength = count - oldSegmentEnd
+    if (tailLength > 0) {
+      System.arraycopy(rows, oldSegmentEnd, updated, newEnd, tailLength)
+      for (position in newEnd until newEnd + tailLength) {
+        updated[position]?.let { positions[it.id.toInt()] = position }
+      }
+    }
+    rows = updated
+    count = finalCount
+
+    if (newRows.isNotEmpty()) {
+      listeners.forEach { it.onRangeChanged(start, newRows.size, null) }
+    }
+    if (deltaCount > 0) {
+      listeners.forEach { it.onRangeInserted(newEnd, deltaCount) }
     }
   }
 

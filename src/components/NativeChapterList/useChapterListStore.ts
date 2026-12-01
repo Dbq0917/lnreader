@@ -87,6 +87,9 @@ export const useChapterListStore = ({
         case 'setRows':
           store.setRows(op.start, op.rows);
           break;
+        case 'replaceRows':
+          store.replaceRows(op.start, op.rows, op.deltaCount);
+          break;
         case 'updateRows':
           store.updateRows(op.rows);
           break;

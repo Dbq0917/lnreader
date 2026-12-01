@@ -41,6 +41,10 @@ abstract class HybridChapterListStoreSpec: HybridObject() {
   
   @DoNotStrip
   @Keep
+  abstract fun replaceRows(start: Double, rows: Array<ChapterRow>, deltaCount: Double): Unit
+  
+  @DoNotStrip
+  @Keep
   abstract fun updateRows(rows: Array<ChapterRow>): Unit
   
   @DoNotStrip

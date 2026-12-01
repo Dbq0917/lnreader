@@ -50,6 +50,10 @@ class ChapterListModelTest {
         override fun onRangeInserted(start: Int, count: Int) {
           events.add("inserted $start+$count")
         }
+
+        override fun onRangeRemoved(start: Int, count: Int) {
+          events.add("removed $start+$count")
+        }
       },
     )
   }
@@ -95,6 +99,58 @@ class ChapterListModelTest {
 
     assertEquals(-1, model.positionOf(5))
     assertEquals(0, model.positionOf(6))
+  }
+
+  @Test
+  fun replaceRowsInsertsAtTheTopAndShiftsTheTail() {
+    model.reset(5)
+    model.setRows(0, rows(1..5))
+    events.clear()
+
+    // A source pins a new chapter (id 0) above everything already loaded.
+    model.replaceRows(0, arrayOf(row(0), row(1), row(2), row(3)), deltaCount = 1)
+
+    assertEquals(6, model.count)
+    assertEquals(0, model.positionOf(0))
+    assertEquals(1, model.positionOf(1))
+    assertEquals(5, model.positionOf(5))
+    // Remove notification first (nothing here), then the changed segment, then
+    // one insert at the segment's end so RecyclerView keeps its anchor.
+    assertEquals(listOf("changed 0+4", "inserted 4+1"), events)
+  }
+
+  @Test
+  fun replaceRowsDeletesInTheMiddleWithoutTouchingPrefixOrSuffix() {
+    model.reset(5)
+    model.setRows(0, rows(1..5))
+    events.clear()
+
+    // Chapter 3 is gone; rows 1..2 keep their position and rows 4..5 shift up.
+    // The new middle segment is empty: one removal, nothing to rebind.
+    model.replaceRows(2, emptyArray(), deltaCount = -1)
+
+    assertEquals(4, model.count)
+    assertEquals(0, model.positionOf(1))
+    assertEquals(1, model.positionOf(2))
+    assertEquals(2, model.positionOf(4))
+    assertEquals(3, model.positionOf(5))
+    assertEquals(-1, model.positionOf(3))
+    assertEquals(listOf("removed 3+1"), events)
+  }
+
+  @Test
+  fun replaceRowsReordersSameLengthRowsInOneChange() {
+    model.reset(3)
+    model.setRows(0, rows(1..3))
+    events.clear()
+
+    model.replaceRows(0, arrayOf(row(2), row(1), row(3)), deltaCount = 0)
+
+    assertEquals(3, model.count)
+    assertEquals(0, model.positionOf(2))
+    assertEquals(1, model.positionOf(1))
+    assertEquals(2, model.positionOf(3))
+    assertEquals(listOf("changed 0+3"), events)
   }
 
   @Test

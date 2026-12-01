@@ -271,6 +271,10 @@ class ChapterListAdapter(
     notifyItemRangeInserted(start + headerCount, count)
   }
 
+  override fun onRangeRemoved(start: Int, count: Int) {
+    notifyItemRangeRemoved(start + headerCount, count)
+  }
+
   private object Payload {
     val THEME = Any()
     val TEXT = Any()

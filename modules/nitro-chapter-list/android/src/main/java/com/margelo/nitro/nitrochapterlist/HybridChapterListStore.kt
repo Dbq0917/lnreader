@@ -39,6 +39,15 @@ class HybridChapterListStore : HybridChapterListStoreSpec() {
     postTimed("setRows($position, ${copy.size})") { model.setRows(position, copy) }
   }
 
+  override fun replaceRows(start: Double, rows: Array<ChapterRow>, deltaCount: Double) {
+    val position = start.toInt()
+    val delta = deltaCount.toInt()
+    val copy = rows.copyOf()
+    postTimed("replaceRows($position, ${copy.size}, $delta)") {
+      model.replaceRows(position, copy, delta)
+    }
+  }
+
   override fun updateRows(rows: Array<ChapterRow>) {
     val copy = rows.copyOf()
     mainHandler.post { model.updateRows(copy) }

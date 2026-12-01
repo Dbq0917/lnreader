@@ -115,6 +115,19 @@ export interface ChapterListSnapshot {
 export type ChapterListOp =
   | { type: 'reset'; total: number }
   | { type: 'setRows'; start: number; rows: ChapterRow[] }
+  /**
+   * Overwrites positions `start..start+rows.length-1` with `rows`, then
+   * removes or grows the list by `deltaCount` right after them. One native
+   * call, so RecyclerView keeps its scroll anchor through inserts and
+   * deletions (stable ids map the visible rows to their new positions).
+   */
+  | {
+      type: 'replaceRows';
+      start: number;
+      rows: ChapterRow[];
+      /** Negative when rows were removed, positive when inserted, 0 when only overwritten. */
+      deltaCount: number;
+    }
   | { type: 'updateRows'; rows: ChapterRow[] }
   /**
    * Not a store call: native still shows rows `start..end-1` from before JS
@@ -123,12 +136,21 @@ export type ChapterListOp =
   | { type: 'staleRows'; start: number; end: number };
 
 /**
- * The fewest store calls that turn `prev` into `next`. Loaded rows are always a
- * prefix of the list, so a new batch is an append (`setRows`) and edits keep
- * positions (`updateRows`). Reloading a shorter prefix of the same list (the
- * novel store does this after downloads) keeps the rows native already shows
- * and reports them as `staleRows`, instead of blanking them. Anything else (a
- * new key, a new total, rows that moved) replaces the list.
+ * The fewest store calls that turn `prev` into `next`.
+ *
+ * Loaded rows are always a prefix of the list, so a new batch is an append
+ * (`setRows`) and edits keep positions (`updateRows`). Inserts and deletes (a
+ * source pins a chapter at the top, or drops one in the middle) shift every
+ * row after them; the common prefix and suffix stay id-stable, and only the
+ * segment in between is rewritten with one `replaceRows`, which overwrites the
+ * changed rows, reorders the shared tail in order and grows or shrinks the list
+ * by the right amount, even though the total changed. Rows carry their
+ * read/download state with them, and RecyclerView's stable ids keep the scroll
+ * anchor. Reloading a shorter prefix of the same list (the novel store does
+ * this after downloads) keeps the rows native already shows and reports them
+ * as `staleRows`, instead of blanking them. A whole-list reset is only allowed
+ * for a new key; any same-key change is some combination of edited rows, an
+ * appended batch and one rewritten middle segment.
  */
 export const planChapterListSync = (
   prev: ChapterListSnapshot | null,
@@ -142,22 +164,44 @@ export const planChapterListSync = (
     return ops;
   };
 
-  if (!prev || prev.key !== next.key || prev.total !== next.total) {
+  if (!prev || prev.key !== next.key) {
     return replace();
   }
 
+  // Common prefix: rows with the same id keep their position.
   const shared = Math.min(prev.rows.length, next.rows.length);
+  let prefix = 0;
+  while (prefix < shared && prev.rows[prefix]?.id === next.rows[prefix]?.id) {
+    prefix++;
+  }
+
+  // Common suffix by id, not by position. After an insert/delete the whole
+  // loaded batch can shift by one (a refresh re-fetches just the first batch),
+  // so the tail's ids match while every position is off. Anchor on the last
+  // row's previous position and walk backwards while the order is intact.
+  const prevPositionById = new Map<number, number>();
+  prev.rows.forEach((row, index) => prevPositionById.set(row.id, index));
+  let suffix = 0;
+  const anchor = prevPositionById.get(next.rows[next.rows.length - 1]?.id);
+  if (anchor !== undefined && anchor >= prefix) {
+    let prevIndex = anchor;
+    let nextIndex = next.rows.length - 1;
+    while (
+      nextIndex >= prefix &&
+      prevIndex >= prefix &&
+      prev.rows[prevIndex]?.id === next.rows[nextIndex]?.id
+    ) {
+      suffix++;
+      prevIndex--;
+      nextIndex--;
+    }
+  }
+
   const updated: ChapterRow[] = [];
-  for (let i = 0; i < shared; i++) {
+  for (let i = 0; i < prefix; i++) {
     const before = prev.rows[i];
     const after = next.rows[i];
-    if (before === after) {
-      continue;
-    }
-    if (before.id !== after.id) {
-      return replace();
-    }
-    if (!sameRow(before, after)) {
+    if (before !== after && !sameRow(before, after)) {
       updated.push(after);
     }
   }
@@ -166,13 +210,54 @@ export const planChapterListSync = (
   if (updated.length > 0) {
     ops.push({ type: 'updateRows', rows: updated });
   }
-  if (next.rows.length > prev.rows.length) {
+
+  const prevSegmentEnd = prev.rows.length - suffix;
+  const nextSegmentEnd = next.rows.length - suffix;
+  const oldSegmentLength = prevSegmentEnd - prefix;
+  const newSegmentLength = nextSegmentEnd - prefix;
+  const lengthDelta = next.rows.length - prev.rows.length;
+  // Native's list size tracks the filtered total, not just the loaded prefix:
+  // a refresh hands back one batch either way, so the structural size change
+  // comes from the total, while `lengthDelta` only tells append from reload.
+  const totalDelta = next.total - prev.total;
+
+  if (suffix > 0 && oldSegmentLength + newSegmentLength > 0) {
+    // A shared suffix has to move to a new position: rewrite the middle segment
+    // in one structural call (overwrite + size delta) so the tail rows keep
+    // their id and RecyclerView's stable ids hold the scroll anchor.
     ops.push({
-      type: 'setRows',
-      start: prev.rows.length,
-      rows: next.rows.slice(prev.rows.length),
+      type: 'replaceRows',
+      start: prefix,
+      rows: next.rows.slice(prefix, prefix + newSegmentLength),
+      deltaCount: totalDelta,
     });
-  } else if (next.rows.length < prev.rows.length) {
+  } else if (lengthDelta > 0 && prefix === prev.rows.length) {
+    // Pure append (a freshly loaded batch): nothing was replaced, only added.
+    if (totalDelta === 0) {
+      ops.push({
+        type: 'setRows',
+        start: prev.rows.length,
+        rows: next.rows.slice(prev.rows.length),
+      });
+    } else {
+      // The source also changed the total while the batch loaded: fold the size
+      // change into the append so native's count stays equal to the total.
+      ops.push({
+        type: 'replaceRows',
+        start: prev.rows.length,
+        rows: next.rows.slice(prev.rows.length),
+        deltaCount: totalDelta,
+      });
+    }
+  } else if (
+    lengthDelta < 0 &&
+    prev.total === next.total &&
+    prefix === next.rows.length
+  ) {
+    // The same list was reloaded with fewer loaded batches: native still shows
+    // the dropped rows and the total is unchanged, so ask for them again
+    // rather than remove them. A real delete shrinks the total and is handled
+    // by the `replaceRows` branch above.
     ops.push({
       type: 'staleRows',
       start: next.rows.length,

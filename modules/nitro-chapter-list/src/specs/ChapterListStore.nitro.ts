@@ -33,6 +33,14 @@ export interface ChapterListStore extends HybridObject<{ android: 'kotlin' }> {
   reset(totalCount: number): void;
   /** Writes rows starting at list position `start` (batch arrival or edits). */
   setRows(start: number, rows: ChapterRow[]): void;
+  /**
+   * Overwrites positions `start..start+rows.length-1` with `rows`, then
+   * removes (`deltaCount < 0`) or inserts (`deltaCount > 0`) that many rows
+   * right after the overwritten segment. Applied as one structural change, so
+   * the list keeps its scroll anchor (source inserts a pinned chapter at the
+   * top, or deletes one in the middle). Rows already present keep their state.
+   */
+  replaceRows(start: number, rows: ChapterRow[], deltaCount: number): void;
   /** Patches rows by id (read state, bookmark, downloaded...). */
   updateRows(rows: ChapterRow[]): void;
   setSelected(ids: number[]): void;

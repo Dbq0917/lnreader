@@ -70,6 +70,19 @@ namespace margelo::nitro::nitrochapterlist {
       return __array;
     }(rows));
   }
+  void JHybridChapterListStoreSpec::replaceRows(double start, const std::vector<ChapterRow>& rows, double deltaCount) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<void(double /* start */, jni::alias_ref<jni::JArrayClass<JChapterRow>> /* rows */, double /* deltaCount */)>("replaceRows");
+    method(_javaPart, start, [&](auto&& __input) {
+      size_t __size = __input.size();
+      jni::local_ref<jni::JArrayClass<JChapterRow>> __array = jni::JArrayClass<JChapterRow>::newArray(__size);
+      for (size_t __i = 0; __i < __size; __i++) {
+        const auto& __element = __input[__i];
+        auto __elementJni = JChapterRow::fromCpp(__element);
+        __array->setElement(__i, *__elementJni);
+      }
+      return __array;
+    }(rows), deltaCount);
+  }
   void JHybridChapterListStoreSpec::updateRows(const std::vector<ChapterRow>& rows) {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<jni::JArrayClass<JChapterRow>> /* rows */)>("updateRows");
     method(_javaPart, [&](auto&& __input) {

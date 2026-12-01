@@ -45,6 +45,17 @@ LinearLayoutManager's averaged estimate is wrong with a tall header.
 `ChapterRecyclerView` also turns long jumps (thumb drags, `scrollToOffset`) into
 `scrollToPositionWithOffset`, so they never bind the rows in between.
 
+Structural changes never reset the list. When a source inserts a pinned chapter
+at the top or deletes one in the middle, the JS diff (`planChapterListSync`)
+aligns the old and new rows on their common prefix/suffix and sends one
+`replaceRows(start, rows, deltaCount)`: the middle segment is overwritten, the
+shared tail keeps its id and shifts by `deltaCount`, and the model emits
+remove → change → insert notifications. Because the adapter has stable ids,
+RecyclerView maps the visible rows to their new positions and the scroll anchor
+(and each row's read/download state) survives. A `reset` is reserved for a new
+list key (novel, page, sort or filter); a changed total by itself is not a
+reset.
+
 Scroll events are ScrollView-shaped `topScroll` events, emitted through RN's pooled
 `ScrollEvent`, so `useAnimatedScrollHandler` handles them on the UI thread.
 Reanimated still forwards each event to an empty JS listener, so the events are
@@ -163,9 +174,10 @@ React Native codegen for `src/fabric` runs as part of the Android build.
 
 ## Timing logs
 
-- Native: `adb logcat -s LNChapterList`. For each `reset` and `setRows` there's
-  one line for how long the call waited for the main thread and one for how
-  long it took there. There's also one line from a list reset to the next frame.
+- Native: `adb logcat -s LNChapterList`. For each `reset`, `setRows` and
+  `replaceRows` there's one line for how long the call waited for the main
+  thread and one for how long it took there. There's also one line from a list
+  reset to the next frame.
 - JS: `LNChapterList: build N rows + sync` is a `performance.measure` entry,
   visible in the RN DevTools performance panel and in Perfetto.
 

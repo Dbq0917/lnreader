@@ -17,6 +17,7 @@ namespace margelo::nitro::nitrochapterlist {
       prototype.registerHybridGetter("id", &HybridChapterListStoreSpec::getId);
       prototype.registerHybridMethod("reset", &HybridChapterListStoreSpec::reset);
       prototype.registerHybridMethod("setRows", &HybridChapterListStoreSpec::setRows);
+      prototype.registerHybridMethod("replaceRows", &HybridChapterListStoreSpec::replaceRows);
       prototype.registerHybridMethod("updateRows", &HybridChapterListStoreSpec::updateRows);
       prototype.registerHybridMethod("setSelected", &HybridChapterListStoreSpec::setSelected);
       prototype.registerHybridMethod("setDownloading", &HybridChapterListStoreSpec::setDownloading);
